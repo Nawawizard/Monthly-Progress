@@ -23,3 +23,6 @@ where = ["src"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+
+[tool.setuptools.package-data]
+"progress_monitor.ui" = ["fonts/*.ttf", "fonts/OFL.txt"]

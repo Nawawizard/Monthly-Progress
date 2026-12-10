@@ -33,7 +33,8 @@ def test_pages_load(window, app):
     for i in range(len(w.NAV)):
         w.nav.setCurrentRow(i)
         app.processEvents()
-    assert w.dashboard.c_status.value.text() == "Leading"
+    assert w.dashboard.c_dev.sub.text() == "Leading"
+    assert w.dashboard.status_bar.value.text() == "Leading"
     assert w.monitoring.table.rowCount() > 300
 
 

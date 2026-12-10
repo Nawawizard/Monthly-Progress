@@ -6,21 +6,22 @@ import traceback
 from datetime import date, datetime
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, Qt, QTimer
-from PySide6.QtGui import QAction, QGuiApplication, QKeySequence
+from PySide6.QtCore import QSettings, QSize, Qt
+from PySide6.QtGui import QAction, QFont, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
-    QMainWindow, QMessageBox, QPushButton, QStackedWidget, QToolBar, QVBoxLayout, QWidget,
+    QMainWindow, QMenu, QMessageBox, QPushButton, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from .. import __version__, db, paths
 from ..exporter import export_excel
 from ..importer import import_workbook
 from ..repository import Repository
-from . import theme
+from . import icons, theme
+from .fonts import load_fonts
 from .input_page import InputPage
 from .pages import CurvePage, DashboardPage, HistoryPage, MonitoringPage, ProjectPage
-from .widgets import confirm, error, info, muted, page_title
+from .widgets import Panel, confirm, error, info, muted, page_title, shadow
 
 KEEP_BACKUPS = 15
 
@@ -29,9 +30,14 @@ class WelcomePage(QWidget):
     def __init__(self, on_import, parent=None):
         super().__init__(parent)
         self.setObjectName("page")
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(40, 40, 40, 40)
-        lay.addWidget(page_title("Selamat datang di Project Progress Monitor"))
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(6, 4, 10, 6)
+        panel = Panel()
+        outer.addWidget(panel)
+        outer.addStretch()
+        lay = panel.body
+        lay.setContentsMargins(36, 30, 36, 30)
+        lay.addWidget(page_title("Mulai monitoring proyek"))
         lay.addWidget(muted("Belum ada proyek di database. Mulai dengan mengimpor workbook monitoring "
                             "(format 'Prog <Bulan> <Tahun>', 'Progress Monitoring', 'Kurva S (Bulanan)'). "
                             "File sumber hanya dibaca dan tidak akan diubah."))
@@ -41,7 +47,6 @@ class WelcomePage(QWidget):
         b.clicked.connect(on_import)
         lay.addSpacing(12)
         lay.addWidget(b)
-        lay.addStretch()
 
 
 class MainWindow(QMainWindow):
@@ -60,36 +65,139 @@ class MainWindow(QMainWindow):
         self._load_projects()
 
     # ------------------------------------------------------------------ UI
+    NAV_ICONS = ["dashboard", "input", "table", "curve", "project", "history"]
+    SUBTITLES = {
+        "Dashboard": "Ringkasan progres proyek",
+        "Input Progres": "Isi tanggal tahap & Prorate — tersimpan otomatis",
+        "Progress Monitoring": "Rekap kumulatif per periode",
+        "Kurva S": "Rencana, realisasi, dan proyeksi",
+        "Proyek & Periode": "Informasi proyek, periode monitoring, bobot",
+        "Riwayat": "Audit log & log impor",
+    }
+
     def _build(self):
         central = QWidget()
+        central.setObjectName("root")
         h = QHBoxLayout(central)
-        h.setContentsMargins(0, 0, 0, 0)
-        h.setSpacing(0)
+        h.setContentsMargins(16, 16, 16, 8)
+        h.setSpacing(18)
+
+        # --- sidebar
         side = QFrame()
         side.setObjectName("sidebar")
-        side.setFixedWidth(230)
+        side.setFixedWidth(232)
         sv = QVBoxLayout(side)
-        sv.setContentsMargins(0, 16, 0, 12)
-        t = QLabel("  Project Progress\n  Monitor")
-        t.setStyleSheet("font-size: 14pt; font-weight: 600; padding-left: 10px;")
-        sv.addWidget(t)
-        sv.addSpacing(10)
-        lbl = QLabel("   Proyek")
-        lbl.setStyleSheet("color: #BFD0E4; font-size: 9pt;")
-        sv.addWidget(lbl)
-        self.project_cb = QComboBox()
-        self.project_cb.setStyleSheet("margin: 0 10px;")
-        sv.addWidget(self.project_cb)
-        sv.addSpacing(10)
+        sv.setContentsMargins(0, 22, 0, 16)
+        sv.setSpacing(6)
+        brand = QHBoxLayout()
+        brand.setContentsMargins(22, 0, 16, 0)
+        logo = QLabel()
+        logo.setPixmap(icons.pixmap("logo", "white", 26, 2.2))
+        brand.addWidget(logo)
+        bt = QLabel("PROGRESS\nMONITOR")
+        bt.setObjectName("brand")
+        bt.setStyleSheet("font-size: 11pt; font-weight: 700; line-height: 90%;")
+        brand.addWidget(bt)
+        brand.addStretch()
+        sv.addLayout(brand)
+        sv.addSpacing(18)
         self.nav = QListWidget()
         self.nav.setObjectName("nav")
-        for n in self.NAV:
-            QListWidgetItem(n, self.nav)
+        self.nav.setIconSize(QSize(18, 18))
+        self.nav.setFocusPolicy(Qt.NoFocus)
+        for n, ic in zip(self.NAV, self.NAV_ICONS):
+            QListWidgetItem(icons.icon(ic, "#DCE2F5", theme.NAVY, 18), "  " + n, self.nav)
         sv.addWidget(self.nav, 1)
-        ver = QLabel(f"   v{__version__} • offline")
-        ver.setStyleSheet("color: #9FB3CC; font-size: 8pt;")
+        card = QFrame()
+        card.setObjectName("sideCard")
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(14, 14, 14, 14)
+        cl.setSpacing(6)
+        ic = QLabel()
+        ic.setPixmap(icons.pixmap("report", theme.CORAL, 34, 2))
+        ic.setAlignment(Qt.AlignCenter)
+        cl.addWidget(ic)
+        t1 = QLabel("Laporan bulanan")
+        t1.setAlignment(Qt.AlignCenter)
+        t1.setStyleSheet("font-weight: 600;")
+        cl.addWidget(t1)
+        t2 = QLabel("Ekspor ke Excel lengkap\ndengan grafik Kurva S")
+        t2.setObjectName("sideCardMuted")
+        t2.setAlignment(Qt.AlignCenter)
+        cl.addWidget(t2)
+        eb = QPushButton("Ekspor Excel")
+        eb.setObjectName("accent")
+        eb.clicked.connect(self.export_excel)
+        cl.addWidget(eb)
+        wrap = QHBoxLayout()
+        wrap.setContentsMargins(16, 0, 16, 0)
+        wrap.addWidget(card)
+        sv.addLayout(wrap)
+        ver = QLabel(f"v{__version__} • offline")
+        ver.setObjectName("sideCaption")
+        ver.setAlignment(Qt.AlignCenter)
         sv.addWidget(ver)
         h.addWidget(side)
+
+        # --- konten: topbar + halaman
+        right = QVBoxLayout()
+        right.setSpacing(16)
+        top = QFrame()
+        top.setObjectName("topbar")
+        shadow(top, 24, 14, 4)
+        tl = QHBoxLayout(top)
+        tl.setContentsMargins(22, 12, 14, 12)
+        tl.setSpacing(10)
+        tcol = QVBoxLayout()
+        tcol.setSpacing(0)
+        self.title_lbl = QLabel("Selamat datang")
+        self.title_lbl.setMinimumWidth(10)
+        self.title_lbl.setObjectName("welcome")
+        self.sub_lbl = QLabel("")
+        self.sub_lbl.setObjectName("muted")
+        self.sub_lbl.setMinimumWidth(10)
+        tcol.addWidget(self.title_lbl)
+        tcol.addWidget(self.sub_lbl)
+        tl.addLayout(tcol)
+        tl.addStretch()
+        self.project_cb = QComboBox()
+        self.project_cb.setMinimumWidth(220)
+        self.project_cb.setMaximumWidth(380)
+        self.project_cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.project_cb.setMinimumContentsLength(20)
+        self.project_cb.setToolTip("Pilih proyek")
+        tl.addWidget(self.project_cb)
+        add = QPushButton(" Tambah Periode")
+        add.setObjectName("primary")
+        add.setIcon(icons.icon("plus", "white"))
+        add.clicked.connect(self.add_period)
+        tl.addWidget(add)
+        more = QPushButton()
+        more.setObjectName("iconButton")
+        more.setIcon(icons.icon("more", theme.NAVY))
+        more.setToolTip("Menu")
+        menu = QMenu(more)
+        acts = [("Impor Excel…", self.import_excel, "Ctrl+I", "upload"),
+                ("Ekspor Excel…", self.export_excel, "Ctrl+E", "download"), None,
+                ("Tambah Periode", self.add_period, "Ctrl+Shift+N", "plus"), None,
+                ("Backup Database…", self.backup, "Ctrl+B", "layers"),
+                ("Restore Database…", self.restore, None, "history"), None,
+                ("Hapus Proyek…", self.delete_project, None, None)]
+        for a in acts:
+            if a is None:
+                menu.addSeparator()
+                continue
+            act = QAction(a[0], self)
+            if a[3]:
+                act.setIcon(icons.icon(a[3], theme.NAVY))
+            if a[2]:
+                act.setShortcut(QKeySequence(a[2]))
+            act.triggered.connect(a[1])
+            menu.addAction(act)
+            self.addAction(act)  # shortcut aktif di seluruh jendela
+        more.setMenu(menu)
+        tl.addWidget(more)
+        right.addWidget(top)
 
         self.stack = QStackedWidget()
         self.dashboard = DashboardPage(self.repo)
@@ -103,26 +211,9 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(p)
         self.welcome = WelcomePage(self.import_excel)
         self.stack.addWidget(self.welcome)
-        h.addWidget(self.stack, 1)
+        right.addWidget(self.stack, 1)
+        h.addLayout(right, 1)
         self.setCentralWidget(central)
-
-        tb = QToolBar("Aksi")
-        tb.setMovable(False)
-        tb.setToolButtonStyle(Qt.ToolButtonTextOnly)
-        self.addToolBar(tb)
-        acts = [("Impor Excel…", self.import_excel, "Ctrl+I"), ("Ekspor Excel…", self.export_excel, "Ctrl+E"),
-                None, ("+ Tambah Periode", self.add_period, "Ctrl+Shift+N"), None,
-                ("Backup Database", self.backup, "Ctrl+B"), ("Restore Database…", self.restore, None), None,
-                ("Hapus Proyek", self.delete_project, None)]
-        for a in acts:
-            if a is None:
-                tb.addSeparator()
-                continue
-            act = QAction(a[0], self)
-            if a[2]:
-                act.setShortcut(QKeySequence(a[2]))
-            act.triggered.connect(a[1])
-            tb.addAction(act)
         self.statusBar().showMessage(f"Database: {self.db_file}")
 
         self.nav.currentRowChanged.connect(self._nav)
@@ -164,6 +255,13 @@ class MainWindow(QMainWindow):
     def _nav(self, row: int):
         if self.pid is None or row < 0:
             return
+        name = self.NAV[row]
+        if row == 0:
+            self.title_lbl.setText("Selamat datang di Project Progress Monitor")
+        else:
+            self.title_lbl.setText(name)
+        proj = self.project_cb.currentText()
+        self.sub_lbl.setText(f"{self.SUBTITLES.get(name, '')} • {proj}" if proj else self.SUBTITLES.get(name, ""))
         page = self.pages[row]
         self.stack.setCurrentWidget(page)
         if row in self._dirty:
@@ -299,7 +397,9 @@ def run(argv=None) -> int:
     app = QApplication(argv or sys.argv)
     app.setApplicationName("Project Progress Monitor")
     app.setStyle("Fusion")
-    app.setStyleSheet(theme.QSS)
+    family = load_fonts()
+    app.setFont(QFont(family, 9))
+    app.setStyleSheet(theme.QSS.replace(f"'{theme.FONT}'", f"'{family}'"))
     try:
         w = MainWindow()
     except sqlite3.DatabaseError as e:

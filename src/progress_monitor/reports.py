@@ -210,6 +210,14 @@ class DashboardData:
     forecast_cum: float | None
     unfinished: list[tuple[TableRow, float]]
     points: list[CurvePoint]
+    groups: list[tuple[TableRow, float, float | None]] = field(default_factory=list)  # (grup, %aktual, %proyeksi)
+    material_done: float = 0.0
+    service_done: float = 0.0
+    material_weight: float = 0.0
+    service_weight: float = 0.0
+    items_done: int = 0
+    items_progress: int = 0
+    items_not_started: int = 0
 
 
 def dashboard(repo: Repository, pid: int) -> DashboardData:
@@ -223,11 +231,35 @@ def dashboard(repo: Repository, pid: int) -> DashboardData:
     fc = [p for p in periods if p.status == FORECAST]
     mw, sw = repo.weight_totals(pid)
     unfinished = []
+    rows = structure(repo, pid)
+    groups: list[tuple[TableRow, float, float | None]] = []
+    mat_done = svc_done = 0.0
+    done = prog = none = 0
     if la:
         cum = calc.cumulative(la.key)
-        for r in structure(repo, pid):
-            if r.kind == "item" and r.weight > 0 and cum[r.id].total < r.weight - 1e-12:
-                unfinished.append((r, cum[r.id].total / r.weight))
+        for r in rows:
+            if r.kind != "item" or r.weight <= 0:
+                continue
+            t = cum[r.id].total
+            mat_done += cum[r.id].material
+            svc_done += cum[r.id].service
+            if t >= r.weight - 1e-12:
+                done += 1
+            else:
+                unfinished.append((r, t / r.weight))
+                if t > 0:
+                    prog += 1
+                else:
+                    none += 1
+        fcum = calc.cumulative(fc[-1].key) if fc else None
+        desc = descendants_items(rows)
+        for g in (r for r in rows if r.kind == "group"):
+            ids = desc.get(g.id, [])
+            if not g.weight:
+                continue
+            a = sum(cum[i].total for i in ids) / g.weight
+            f = sum(fcum[i].total for i in ids) / g.weight if fcum else None
+            groups.append((g, a, f))
     return DashboardData(
         project=dict(repo.project(pid)), total_weight=mw + sw,
         last_period=periods[-1] if periods else None, last_actual=la,
@@ -235,7 +267,9 @@ def dashboard(repo: Repository, pid: int) -> DashboardData:
         plan_cum=pt.plan_cum if pt else None, deviation=pt.deviation if pt else None,
         status=pt.status if pt else None,
         forecast_cum=by_key[fc[-1].key].forecast_cum if fc else None,
-        unfinished=unfinished, points=pts,
+        unfinished=unfinished, points=pts, groups=groups,
+        material_done=mat_done, service_done=svc_done, material_weight=mw, service_weight=sw,
+        items_done=done, items_progress=prog, items_not_started=none,
     )
 
 

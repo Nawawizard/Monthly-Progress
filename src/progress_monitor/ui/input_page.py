@@ -17,8 +17,8 @@ from ..engine import ACTUAL, FORECAST, ValidationError
 from ..periods import Period
 from ..repository import Repository, parse_fraction
 from ..stages import INPUT_COLUMNS, STAGES_BY_CODE, stage_label
-from . import theme
-from .widgets import FrozenColumns, confirm, error, muted, page_title
+from . import icons, theme
+from .widgets import FrozenColumns, Panel, confirm, error, muted
 
 FIXED = ["No", "Uraian Pekerjaan", "Bobot Mat.", "Bobot Jasa"]
 TAIL = ["Realisasi Item", "Kum. thd Kontrak", "Bulan Ini"]
@@ -232,7 +232,7 @@ class ProgressModel(QAbstractTableModel):
                 if st and st.kind == "forecast":
                     return QBrush(QColor(theme.FORECAST_BG))
                 if w == 0:
-                    return QBrush(QColor("#F3F3F3"))
+                    return QBrush(QColor(theme.ZERO_BG))
         if role == Qt.ToolTipRole:
             if c == 1:
                 return tr.description
@@ -483,44 +483,57 @@ class InputPage(QWidget):
         self.repo = repo
         self.pid: int | None = None
         self.periods: list[reports.PeriodInfo] = []
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(18, 14, 18, 10)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(6, 4, 10, 6)
+        panel = Panel(with_shadow=False)
+        outer.addWidget(panel, 1)
+        lay = panel.body
         top = QHBoxLayout()
-        top.addWidget(page_title("Input Progres"))
+        title = QLabel("Input Progres per Tahap")
+        title.setObjectName("cardTitle")
+        top.addWidget(title)
         top.addStretch()
         top.addWidget(QLabel("Periode:"))
         self.period_cb = QComboBox()
-        self.period_cb.setMinimumWidth(260)
+        self.period_cb.setMinimumWidth(220)
         top.addWidget(self.period_cb)
         lay.addLayout(top)
         self.period_info = muted("")
         lay.addWidget(self.period_info)
 
+        self.bulk_btn = QPushButton("Isi sel terpilih…")
+        self.bulk_btn.setObjectName("primary")
+        self.clear_btn = QPushButton("Hapus isi sel")
+        self.hist_btn = QPushButton("Riwayat item")
+        for b in (self.bulk_btn, self.clear_btn, self.hist_btn):
+            top.insertWidget(top.count() - 2, b)
+        top.insertSpacing(top.count() - 2, 12)
+
         bar = QHBoxLayout()
+        bar.setSpacing(8)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Cari nomor / uraian pekerjaan…")
+        self.search.addAction(icons.icon("search", theme.MUTED), QLineEdit.LeadingPosition)
         self.search.setClearButtonEnabled(True)
-        bar.addWidget(self.search, 2)
+        self.search.setMinimumWidth(180)
+        bar.addWidget(self.search, 3)
         self.group_cb = QComboBox()
-        bar.addWidget(self.group_cb, 2)
+        self.group_cb.setMinimumWidth(150)
+        bar.addWidget(self.group_cb, 3)
         self.mode_cb = QComboBox()
         for label, key in (("Semua baris", "all"), ("Item belum selesai", "unfinished"),
                            ("Ada progres periode ini", "this_period"), ("Belum ada progres", "no_progress"),
                            ("Item Material", "material"), ("Item Jasa", "service"), ("Item ber-Prorate", "prorate")):
             self.mode_cb.addItem(label, key)
-        bar.addWidget(self.mode_cb, 1)
+        bar.addWidget(self.mode_cb, 2)
         self.cols_cb = QComboBox()
         for label, key in (("Kolom: semua tahap", "all"), ("Kolom: Material", "material"),
                            ("Kolom: Jasa + Prorate", "service")):
             self.cols_cb.addItem(label, key)
-        bar.addWidget(self.cols_cb, 1)
-        self.notes_cb = QCheckBox("Tampilkan uraian rinci")
+        bar.addWidget(self.cols_cb, 2)
+        self.notes_cb = QCheckBox("Uraian rinci")
+        self.notes_cb.setToolTip("Tampilkan baris uraian rinci (tanpa bobot)")
         bar.addWidget(self.notes_cb)
-        self.bulk_btn = QPushButton("Isi sel terpilih…")
-        self.clear_btn = QPushButton("Hapus isi sel")
-        self.hist_btn = QPushButton("Riwayat item")
-        for b in (self.bulk_btn, self.clear_btn, self.hist_btn):
-            bar.addWidget(b)
         lay.addLayout(bar)
 
         self.model = ProgressModel(repo, self)
@@ -534,7 +547,7 @@ class InputPage(QWidget):
         self.table.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed |
                                    QAbstractItemView.AnyKeyPressed)
         self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(24)
+        self.table.verticalHeader().setDefaultSectionSize(28)
         self.table.setWordWrap(False)
         h = self.table.horizontalHeader()
         h.setDefaultSectionSize(84)
@@ -550,11 +563,11 @@ class InputPage(QWidget):
         legend = QHBoxLayout()
         for color, txt in ((theme.THIS_PERIOD_BG, "Diinput pada periode ini"),
                            (theme.FORECAST_BG, "Proyeksi (Forecast)"),
-                           ("#F3F3F3", "Bobot sisi ini 0"),
+                           (theme.ZERO_BG, "Bobot sisi ini 0"),
                            ("#FFFFFF", "Abu-abu miring = dilaporkan di periode sesudahnya")):
             sw = QLabel("  ")
             sw.setFixedSize(16, 14)
-            sw.setStyleSheet(f"background:{color}; border:1px solid #ccc;")
+            sw.setStyleSheet(f"background:{color}; border:1px solid {theme.BORDER}; border-radius: 4px;")
             legend.addWidget(sw)
             lbl = muted(txt)
             lbl.setWordWrap(False)

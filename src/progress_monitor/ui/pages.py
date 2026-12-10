@@ -4,15 +4,18 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QFormLayout, QGridLayout, QHBoxLayout, QHeaderView, QLineEdit, QPushButton,
-    QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QAbstractItemView, QComboBox, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton,
+    QScrollArea, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from .. import reports
 from ..engine import ACTUAL, FORECAST, ValidationError
 from ..repository import Repository
-from . import theme
-from .widgets import Card, CurveCanvas, FrozenColumns, confirm, error, info, muted, page_title
+from . import icons, theme
+from .widgets import (
+    AccentBar, BarCanvas, Card, CurveCanvas, DonutCanvas, FrozenColumns, Panel, Tile, confirm, error, info,
+    legend_row, muted, short_label,
+)
 
 
 def _item(text, bold=False, color=None, bg=None, align=None, tip=None) -> QTableWidgetItem:
@@ -38,22 +41,35 @@ def _readonly_table(cols: list[str]) -> QTableWidget:
     t.setHorizontalHeaderLabels(cols)
     t.setEditTriggers(QAbstractItemView.NoEditTriggers)
     t.verticalHeader().setVisible(False)
-    t.verticalHeader().setDefaultSectionSize(24)
+    t.verticalHeader().setDefaultSectionSize(28)
     t.setAlternatingRowColors(True)
     t.setWordWrap(False)
     return t
 
 
 class Page(QWidget):
-    def __init__(self, repo: Repository, title: str, parent=None):
+    """Halaman standar: satu panel putih berisi baris kontrol (header) dan konten."""
+
+    def __init__(self, repo: Repository, title: str, parent=None, with_panel: bool = True):
         super().__init__(parent)
         self.setObjectName("page")
         self.repo = repo
         self.pid: int | None = None
-        self.lay = QVBoxLayout(self)
-        self.lay.setContentsMargins(18, 14, 18, 10)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(6, 4, 10, 6)
+        outer.setSpacing(14)
+        self.outer = outer
+        if with_panel:
+            self.panel = Panel(with_shadow=False)
+            outer.addWidget(self.panel, 1)
+            self.lay = self.panel.body
+        else:
+            self.lay = outer
         self.header = QHBoxLayout()
-        self.header.addWidget(page_title(title))
+        self.header.setSpacing(10)
+        t = QLabel(title)
+        t.setObjectName("cardTitle")
+        self.header.addWidget(t)
         self.header.addStretch()
         self.lay.addLayout(self.header)
 
@@ -65,78 +81,226 @@ class Page(QWidget):
         pass
 
 
+PLAN_TEXT = "#C9605A"  # salmon gelap agar teks rencana tetap terbaca
 C = int(Qt.AlignCenter)
 R = int(Qt.AlignRight | Qt.AlignVCenter)
 
 
 # ---------------------------------------------------------------- Dashboard
-class DashboardPage(Page):
+class DashboardPage(QScrollArea):
+    """Dashboard bergaya kartu: KPI, status periode, progres per kelompok, Kurva S, komposisi, kelompok teratas."""
+
     def __init__(self, repo, parent=None):
-        super().__init__(repo, "Dashboard", parent)
-        self.project_lbl = muted("")
-        self.lay.addWidget(self.project_lbl)
-        grid = QGridLayout()
-        self.c_weight = Card("Total bobot kontrak")
-        self.c_actual = Card("Realisasi kumulatif terakhir")
-        self.c_this = Card("Progres periode terakhir")
-        self.c_plan = Card("Rencana kumulatif")
-        self.c_dev = Card("Deviasi")
-        self.c_status = Card("Status")
-        self.c_period = Card("Periode monitoring terakhir")
-        self.c_fc = Card("Proyeksi kumulatif")
-        cards = [self.c_weight, self.c_actual, self.c_this, self.c_plan, self.c_dev, self.c_status,
-                 self.c_period, self.c_fc]
-        for i, c in enumerate(cards):
-            grid.addWidget(c, i // 4, i % 4)
-        self.lay.addLayout(grid)
-        split = QSplitter(Qt.Horizontal)
+        super().__init__(parent)
+        self.repo = repo
+        self.pid = None
+        self.setObjectName("pageScroll")
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.NoFrame)
+        body = QWidget()
+        body.setObjectName("scrollBody")
+        self.setWidget(body)
+        lay = QVBoxLayout(body)
+        lay.setContentsMargins(6, 4, 10, 16)
+        lay.setSpacing(18)
+
+        # KPI
+        kpi = QHBoxLayout()
+        kpi.setSpacing(18)
+        self.c_actual = Card("Realisasi kumulatif", "trend", theme.NAVY)
+        self.c_plan = Card("Rencana kumulatif", "target", theme.NAVY)
+        self.c_dev = Card("Deviasi", "percent", theme.NAVY)
+        self.c_fc = Card("Proyeksi kumulatif", "forecast", theme.CORAL)
+        for c in (self.c_actual, self.c_plan, self.c_dev, self.c_fc):
+            kpi.addWidget(c)
+        lay.addLayout(kpi)
+
+        # status periode + progres per kelompok
+        row2 = QHBoxLayout()
+        row2.setSpacing(18)
+        self.status_panel = Panel("Status Periode")
+        self.status_sub = QLabel("")
+        self.status_sub.setObjectName("muted")
+        self.status_panel.head.addWidget(self.status_sub)
+        tiles = QHBoxLayout()
+        tiles.setSpacing(12)
+        self.t_this = Tile("Progres periode ini")
+        self.t_done = Tile("Item selesai")
+        self.t_prog = Tile("Item berjalan")
+        for t in (self.t_this, self.t_done, self.t_prog):
+            tiles.addWidget(t)
+        self.status_panel.body.addLayout(tiles)
+        self.status_bar = AccentBar("Status Kurva S")
+        self.status_panel.body.addWidget(self.status_bar)
+        self.status_panel.body.addStretch()
+        row2.addWidget(self.status_panel, 5)
+        self.group_panel = Panel("Progres per Kelompok", "% terhadap bobot kelompok")
+        self.group_chart = BarCanvas(figsize=(6, 2.6))
+        self.group_chart.setMinimumHeight(230)
+        self.group_panel.body.addWidget(self.group_chart)
+        row2.addWidget(self.group_panel, 7)
+        lay.addLayout(row2)
+
+        # kurva s + komposisi
+        row3 = QHBoxLayout()
+        row3.setSpacing(18)
+        self.curve_panel = Panel("Kurva S", "Rencana • Aktual • Proyeksi")
         self.chart = CurveCanvas(toolbar=False)
-        split.addWidget(self.chart)
-        right = QWidget()
-        rl = QVBoxLayout(right)
-        rl.setContentsMargins(0, 0, 0, 0)
-        self.unf_lbl = muted("Pekerjaan belum selesai")
-        rl.addWidget(self.unf_lbl)
-        self.unf = _readonly_table(["No", "Uraian", "Bobot", "Progres item"])
+        self.chart.setMinimumHeight(320)
+        self.curve_panel.body.addWidget(self.chart)
+        row3.addWidget(self.curve_panel, 7)
+        self.comp_panel = Panel("Komposisi Realisasi")
+        comp = QHBoxLayout()
+        self.legend_box = QVBoxLayout()
+        self.legend_box.setSpacing(8)
+        comp.addLayout(self.legend_box, 1)
+        self.donut = DonutCanvas(figsize=(2.4, 2.4))
+        self.donut.setFixedSize(230, 230)
+        comp.addWidget(self.donut, 0, Qt.AlignVCenter)
+        self.comp_panel.body.addLayout(comp)
+        self.comp_panel.body.addStretch()
+        row3.addWidget(self.comp_panel, 5)
+        lay.addLayout(row3)
+
+        # kelompok teratas + pekerjaan belum selesai
+        row4 = QHBoxLayout()
+        row4.setSpacing(18)
+        self.top_panel = Panel("Kelompok Pekerjaan Teratas", "s/d periode realisasi terakhir")
+        self.top_row = QHBoxLayout()
+        self.top_row.setSpacing(12)
+        self.top_panel.body.addLayout(self.top_row)
+        row4.addWidget(self.top_panel, 5)
+        self.unf_panel = Panel("Pekerjaan Belum Selesai", with_shadow=False)
+        self.unf_count = QLabel("")
+        self.unf_count.setObjectName("muted")
+        self.unf_panel.head.addWidget(self.unf_count)
+        self.unf = _readonly_table(["No", "Uraian", "Bobot", "Progres"])
         self.unf.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
-        rl.addWidget(self.unf)
-        split.addWidget(right)
-        split.setSizes([700, 480])
-        self.lay.addWidget(split, 1)
+        self.unf.setMinimumHeight(240)
+        self.unf.setShowGrid(False)
+        self.unf_panel.body.addWidget(self.unf)
+        row4.addWidget(self.unf_panel, 7)
+        lay.addLayout(row4)
+
+    def load(self, pid):
+        self.pid = pid
+        self.refresh()
 
     def refresh(self):
         d = reports.dashboard(self.repo, self.pid)
-        p = d.project
-        self.project_lbl.setText(f"<b>{p['project_name']}</b> — {p.get('location') or ''} • Owner: "
-                                 f"{p.get('project_owner') or '-'} • No. Kontrak: {p.get('contract_number') or '-'}")
-        self.c_weight.set(reports.fmt_pct(d.total_weight, 2), "Material + Jasa")
-        if d.last_actual:
-            self.c_actual.set(reports.fmt_pct(d.actual_cum, 2), f"s/d {d.last_actual.label} (Actual)", theme.ACTUAL)
-            self.c_this.set(reports.fmt_pct(d.actual_this, 2), f"Progres {d.last_actual.label}", theme.ACTUAL)
+        la = d.last_actual
+        if la:
+            self.c_actual.set(reports.fmt_pct(d.actual_cum, 2), f"s/d {la.label}", theme.NAVY)
         else:
             self.c_actual.set("-", "Belum ada periode realisasi")
-            self.c_this.set("-")
-        self.c_plan.set(reports.fmt_pct(d.plan_cum, 2), "Rencana kontrak pada periode yang sama", theme.PLANNED)
-        col = theme.LEADING if (d.deviation or 0) >= 0 else theme.LAGGING
-        self.c_dev.set(reports.fmt_pct(d.deviation, 2) if d.deviation is not None else "-",
-                       "Aktual − Rencana", col if d.deviation is not None else None)
-        self.c_status.set(d.status or "-", "Leading bila deviasi ≥ 0", col if d.status else None)
-        if d.last_period:
-            lp = d.last_period
-            self.c_period.set(lp.label, f"{lp.start:%d-%m-%Y} s/d {lp.end:%d-%m-%Y} • "
-                                        f"{'Actual' if lp.status == ACTUAL else 'Forecast'}")
+        self.c_plan.set(reports.fmt_pct(d.plan_cum, 2), f"Kontrak s/d {la.label}" if la else "")
+        pos = (d.deviation or 0) >= 0
+        col = theme.LEADING if pos else theme.LAGGING
+        self.c_dev.set((("+" if pos else "") + reports.fmt_pct(d.deviation, 2)) if d.deviation is not None else "-",
+                       d.status or "", col if d.deviation is not None else None)
+        self.c_dev.tile.setStyleSheet(f"background: {col if d.deviation is not None else theme.NAVY};"
+                                      "border-radius: 14px;")
+        fcp = [p for p in reports.period_infos(self.repo, self.pid) if p.status == FORECAST]
         self.c_fc.set(reports.fmt_pct(d.forecast_cum, 2) if d.forecast_cum is not None else "-",
-                      "Periode proyeksi terakhir", theme.FORECAST if d.forecast_cum is not None else None)
+                      f"s/d {fcp[-1].label}" if fcp else "Tidak ada periode proyeksi",
+                      theme.CORAL if d.forecast_cum is not None else None)
+
+        lp = d.last_period
+        self.status_sub.setText(f"{la.label} • {_tgl(la.start)} – {_tgl(la.end, True)}" if la else "")
+        self.t_this.set(reports.fmt_pct(d.actual_this, 2) if d.actual_this is not None else "-", theme.NAVY)
+        self.t_done.set(f"{d.items_done}")
+        self.t_prog.set(f"{d.items_progress}")
+        if d.status:
+            self.status_bar.set(d.status, f"Deviasi {reports.fmt_pct(d.deviation, 2)} vs rencana", col)
+        else:
+            self.status_bar.set("-", "Belum ada data", theme.MUTED)
+
+        labels = [g.number or "" for g, _a, _f in d.groups]
+        series = [("Realisasi", [a for _g, a, _f in d.groups], theme.NAVY)]
+        if any(f is not None for _g, _a, f in d.groups):
+            series.append(("Proyeksi", [f or 0 for _g, _a, f in d.groups], theme.CORAL))
+        self.group_chart.plot(labels, series)
+        self.group_chart.setToolTip("\n".join(f"{g.number}. {g.description}: {reports.fmt_pct(a, 2)}"
+                                               for g, a, _f in d.groups))
+
         self.chart.plot(d.points)
-        self.unf_lbl.setText(f"Pekerjaan belum selesai ({len(d.unfinished)} item)")
+
+        while self.legend_box.count():
+            it = self.legend_box.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+        tot = d.total_weight or 1
+        rest = max(tot - d.material_done - d.service_done, 0)
+        items = [(theme.CORAL, "Material", d.material_done, f"dari bobot {reports.fmt_pct(d.material_weight, 1)}"),
+                 (theme.NAVY, "Jasa", d.service_done, f"dari bobot {reports.fmt_pct(d.service_weight, 1)}"),
+                 (theme.SALMON, "Sisa pekerjaan", rest, "belum terealisasi")]
+        for color, lbl, v, sub in items:
+            self.legend_box.addWidget(legend_row(color, lbl, reports.fmt_pct(v / tot, 2), sub))
+        self.legend_box.addStretch()
+        self.donut.plot([d.material_done, d.service_done, rest], [theme.CORAL, theme.NAVY, theme.SALMON],
+                        reports.fmt_pct((d.material_done + d.service_done) / tot, 1), "terealisasi")
+
+        while self.top_row.count():
+            it = self.top_row.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+        top = sorted(d.groups, key=lambda x: -x[1])[:3]
+        for (g, a, _f), color in zip(top, theme.SERIES):
+            self.top_row.addWidget(_group_card(g, a, color))
+        if not top:
+            self.top_row.addWidget(muted("Belum ada data."))
+
+        self.unf_count.setText(f"{len(d.unfinished)} item")
         rows = sorted(d.unfinished, key=lambda x: -x[0].weight)
         self.unf.setRowCount(len(rows))
         for i, (r, pct) in enumerate(rows):
             self.unf.setItem(i, 0, _item(r.number))
             self.unf.setItem(i, 1, _item(r.description, tip=r.description))
-            self.unf.setItem(i, 2, _item(reports.fmt_pct(r.weight, 4), align=R))
-            self.unf.setItem(i, 3, _item(reports.fmt_pct(pct, 1), align=R))
+            self.unf.setItem(i, 2, _item(reports.fmt_pct(r.weight, 3), align=R))
+            self.unf.setItem(i, 3, _item(reports.fmt_pct(pct, 1), align=R,
+                                         color=theme.NAVY if pct > 0 else theme.MUTED, bold=pct > 0))
         self.unf.resizeColumnToContents(0)
+
+
+def _tgl(d, year: bool = False) -> str:
+    from .widgets import BULAN_SINGKAT
+    return f"{d.day} {BULAN_SINGKAT[d.month - 1]}" + (f" {d.year}" if year else "")
+
+
+def _group_card(g, pct: float, color: str) -> QFrame:
+    f = QFrame()
+    f.setStyleSheet(f"QFrame#gcard {{ background: {color}; border-radius: 14px; }}"
+                    "QFrame#gcard QLabel { color: white; background: transparent; }")
+    f.setObjectName("gcard")
+    lay = QVBoxLayout(f)
+    lay.setContentsMargins(12, 14, 12, 12)
+    lay.setSpacing(4)
+    badge = QLabel(g.number or "")
+    badge.setAlignment(Qt.AlignCenter)
+    badge.setFixedSize(40, 40)
+    badge.setStyleSheet("background: rgba(255,255,255,0.25); border-radius: 20px; font-weight: 700;"
+                        "font-size: 11pt;")
+    lay.addWidget(badge, 0, Qt.AlignHCenter)
+    name = QLabel(g.description or "")
+    name.setWordWrap(True)
+    name.setAlignment(Qt.AlignCenter)
+    name.setStyleSheet("font-weight: 600; font-size: 8pt;")
+    name.setMinimumHeight(34)
+    lay.addWidget(name)
+    v = QLabel(reports.fmt_pct(pct, 1))
+    v.setAlignment(Qt.AlignCenter)
+    v.setStyleSheet("font-weight: 700; font-size: 15pt;")
+    lay.addWidget(v)
+    sub = QLabel("Realisasi")
+    sub.setAlignment(Qt.AlignCenter)
+    sub.setStyleSheet("font-size: 7.5pt;")
+    lay.addWidget(sub)
+    pill = QLabel(f"Bobot {reports.fmt_pct(g.weight, 1)}")
+    pill.setAlignment(Qt.AlignCenter)
+    pill.setStyleSheet("background: rgba(255,255,255,0.22); border-radius: 8px; padding: 5px; font-weight: 600;"
+                       "font-size: 8pt;")
+    lay.addWidget(pill)
+    return f
 
 
 # ------------------------------------------------------- Progress Monitoring
@@ -148,7 +312,9 @@ class MonitoringPage(Page):
                          ("Total proyek", "total")):
             self.view_cb.addItem(lbl, key)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Cari…")
+        self.search.setPlaceholderText("Cari nomor / uraian…")
+        self.search.addAction(icons.icon("search", theme.MUTED), QLineEdit.LeadingPosition)
+        self.search.setMinimumWidth(220)
         self.search.setClearButtonEnabled(True)
         self.header.addWidget(self.search)
         self.header.addWidget(self.view_cb)
@@ -168,8 +334,8 @@ class MonitoringPage(Page):
                "Kum. Ini\n% Jenis", "Kum. Ini\n% Kontrak"]
         cols = ["No", "Uraian Pekerjaan", "Bobot\nMaterial", "Bobot\nJasa", "Total\nBobot"]
         for p in t.periods:
-            tag = "Realisasi" if p.status == ACTUAL else "Proyeksi"
-            cols += [f"{tag} {p.label}\n{s}" for s in sub]
+            tag = "Real." if p.status == ACTUAL else "Proy."
+            cols += [f"{tag} {short_label(p.key)}\n{s}" for s in sub]
         if mode == "item":
             rows = [r for r in t.rows if r.kind in ("group", "header", "item")]
         elif mode == "group":
@@ -232,17 +398,19 @@ class MonitoringPage(Page):
 # -------------------------------------------------------------------- Kurva S
 class CurvePage(Page):
     def __init__(self, repo, parent=None):
-        super().__init__(repo, "Kurva S", parent)
+        super().__init__(repo, "Kurva S — Rencana vs Aktual", parent)
         self.lay.addWidget(muted("Rencana = jadwal kontrak (tidak berubah saat periode bertambah). Aktual = Progress "
                                  "Monitoring periode berstatus Actual. Proyeksi digambar terpisah (garis putus-putus). "
                                  "Gunakan toolbar untuk zoom / pan / simpan gambar."))
-        split = QSplitter(Qt.Vertical)
         self.chart = CurveCanvas()
-        split.addWidget(self.chart)
+        self.chart.setMinimumHeight(260)
+        self.lay.addWidget(self.chart, 3)
+        self.table_panel = Panel("Tabel Kurva S", with_shadow=False)
         self.table = _readonly_table([])
-        split.addWidget(self.table)
-        split.setSizes([520, 220])
-        self.lay.addWidget(split, 1)
+        self.table.setShowGrid(False)
+        self.table_panel.body.addWidget(self.table)
+        self.table_panel.setMinimumHeight(190)
+        self.outer.addWidget(self.table_panel, 2)
 
     def refresh(self):
         pts = reports.curve(self.repo, self.pid)
@@ -259,7 +427,7 @@ class CurvePage(Page):
         for j, p in enumerate(pts):
             vals = [p.plan, p.plan_cum, p.actual, p.actual_cum,
                     p.forecast_cum if p.actual_cum is None else None, p.deviation]
-            colors = [theme.PLANNED, theme.PLANNED, theme.ACTUAL, theme.ACTUAL, theme.FORECAST,
+            colors = [PLAN_TEXT, PLAN_TEXT, theme.ACTUAL, theme.ACTUAL, theme.FORECAST,
                       (theme.LEADING if (p.deviation or 0) >= 0 else theme.LAGGING)]
             for i, (v, col) in enumerate(zip(vals, colors)):
                 t.setItem(i, j + 1, _item(reports.fmt_pct(v, 2) if v is not None else "", color=col, align=R))
@@ -296,6 +464,7 @@ class ProjectPage(Page):
         form.addRow("Rekonsiliasi bobot", self.weights_lbl)
         save = QPushButton("Simpan informasi proyek")
         save.setObjectName("primary")
+        save.setMaximumWidth(260)
         save.clicked.connect(self._save_info)
         form.addRow("", save)
         tabs.addTab(w, "Informasi Proyek")
@@ -332,7 +501,7 @@ class ProjectPage(Page):
         self.itable = _readonly_table(["No", "Uraian", "Satuan", "Bobot Material", "Bobot Jasa", "Total"])
         self.itable.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
         v3.addWidget(self.itable, 1)
-        tabs.addTab(w3, "Daftar Pekerjaan & Bobot")
+        tabs.addTab(w3, "Daftar Pekerjaan && Bobot")
 
         self.add_btn.clicked.connect(self._add_period)
         self.status_btn.clicked.connect(self._toggle_status)

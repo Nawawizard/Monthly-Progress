@@ -1,4 +1,4 @@
-"""Widget bersama: kartu KPI, kanvas Kurva S, helper dialog."""
+"""Widget bersama: kartu, KPI, grafik (Kurva S, batang, donat), helper dialog, kolom beku."""
 from __future__ import annotations
 
 import matplotlib
@@ -8,11 +8,13 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolb
 from matplotlib.figure import Figure  # noqa: E402
 from matplotlib.ticker import FuncFormatter  # noqa: E402
 from PySide6.QtCore import Qt  # noqa: E402
-from PySide6.QtWidgets import QFrame, QLabel, QMessageBox, QVBoxLayout, QWidget  # noqa: E402
+from PySide6.QtGui import QColor  # noqa: E402
+from PySide6.QtWidgets import (  # noqa: E402
+    QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QMessageBox, QSizePolicy, QVBoxLayout, QWidget,
+)
 
 from ..engine import CurvePoint  # noqa: E402
-from . import theme  # noqa: E402
-
+from . import icons, theme  # noqa: E402
 
 BULAN_SINGKAT = ("Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
 
@@ -21,46 +23,195 @@ def short_label(key: int) -> str:
     return f"{BULAN_SINGKAT[key % 100 - 1]} '{str(key // 100)[2:]}"
 
 
+def shadow(w: QWidget, blur: int = 28, alpha: int = 22, dy: int = 6) -> QWidget:
+    eff = QGraphicsDropShadowEffect(w)
+    eff.setBlurRadius(blur)
+    eff.setOffset(0, dy)
+    c = QColor(theme.NAVY)
+    c.setAlpha(alpha)
+    eff.setColor(c)
+    w.setGraphicsEffect(eff)
+    return w
+
+
+class Panel(QFrame):
+    """Kartu putih membulat dengan judul opsional. with_shadow=False untuk isi berat (tabel besar)."""
+
+    def __init__(self, title: str | None = None, subtitle: str | None = None, with_shadow: bool = True,
+                 margins: tuple[int, int, int, int] = (18, 16, 18, 16), parent=None):
+        super().__init__(parent)
+        self.setObjectName("panel")
+        self.body = QVBoxLayout(self)
+        self.body.setContentsMargins(*margins)
+        self.body.setSpacing(10)
+        self.head = QHBoxLayout()
+        self.head.setSpacing(8)
+        if title:
+            t = QLabel(title)
+            t.setObjectName("cardTitle")
+            self.head.addWidget(t)
+        self.head.addStretch()
+        if subtitle:
+            st = QLabel(subtitle)
+            st.setObjectName("muted")
+            self.head.addWidget(st)
+        if title or subtitle:
+            self.body.addLayout(self.head)
+        if with_shadow:
+            shadow(self)
+
+
+class IconTile(QLabel):
+    def __init__(self, name: str, bg: str = theme.NAVY, fg: str = "white", size: int = 48, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(size, size)
+        self.setAlignment(Qt.AlignCenter)
+        self.setPixmap(icons.pixmap(name, fg, int(size * 0.5)))
+        self.setStyleSheet(f"background: {bg}; border-radius: {size // 3.4:.0f}px;")
+        shadow(self, 16, 60, 4)
+
+
 class Card(QFrame):
-    def __init__(self, title: str, parent=None):
+    """Kartu KPI: tile ikon | garis | nilai besar + label (gaya referensi)."""
+
+    def __init__(self, title: str, icon_name: str = "percent", tile_bg: str = theme.NAVY, parent=None):
         super().__init__(parent)
         self.setObjectName("card")
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(14, 10, 14, 10)
-        self.title = QLabel(title)
-        self.title.setObjectName("cardTitle")
+        self.setMinimumHeight(92)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(18, 14, 18, 14)
+        lay.setSpacing(14)
+        self.tile = IconTile(icon_name, tile_bg)
+        lay.addWidget(self.tile)
+        line = QFrame()
+        line.setObjectName("vline")
+        line.setFixedHeight(46)
+        lay.addWidget(line)
+        col = QVBoxLayout()
+        col.setSpacing(0)
         self.value = QLabel("-")
-        self.value.setObjectName("cardValue")
+        self.value.setObjectName("kpiValue")
+        self.title = QLabel(title)
+        self.title.setObjectName("kpiLabel")
         self.sub = QLabel("")
-        self.sub.setObjectName("muted")
+        self.sub.setObjectName("kpiLabel")
         self.sub.setWordWrap(True)
-        for w in (self.title, self.value, self.sub):
-            lay.addWidget(w)
+        col.addStretch()
+        col.addWidget(self.value)
+        col.addWidget(self.title)
+        col.addWidget(self.sub)
+        col.addStretch()
+        lay.addLayout(col, 1)
+        shadow(self)
 
     def set(self, value: str, sub: str = "", color: str | None = None) -> None:
         self.value.setText(value)
         self.value.setStyleSheet(f"color: {color};" if color else "")
         self.sub.setText(sub)
+        self.sub.setVisible(bool(sub))
 
 
-class CurveCanvas(QWidget):
-    """Grafik Kurva S (matplotlib) dengan toolbar zoom/pan."""
+class Tile(QFrame):
+    """Kotak statistik kecil (gaya 'Today's Status')."""
 
-    def __init__(self, parent=None, toolbar: bool = True):
+    def __init__(self, label: str, parent=None):
         super().__init__(parent)
-        self.fig = Figure(figsize=(8, 4), dpi=100, facecolor="white")
+        self.setObjectName("tile")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 12, 12, 12)
+        lay.setSpacing(2)
+        self.value = QLabel("-")
+        self.value.setObjectName("tileValue")
+        self.value.setAlignment(Qt.AlignCenter)
+        self.label = QLabel(label)
+        self.label.setObjectName("tileLabel")
+        self.label.setAlignment(Qt.AlignCenter)
+        self.label.setWordWrap(True)
+        lay.addWidget(self.value)
+        lay.addWidget(self.label)
+
+    def set(self, value: str, color: str | None = None):
+        self.value.setText(value)
+        self.value.setStyleSheet(f"color: {color};" if color else "")
+
+
+class AccentBar(QFrame):
+    """Baris sorotan dengan strip warna di kiri (gaya "Today's WOD")."""
+
+    def __init__(self, label: str, parent=None):
+        super().__init__(parent)
+        self.setObjectName("tile")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 16, 0)
+        lay.setSpacing(14)
+        self.strip = QFrame()
+        self.strip.setFixedWidth(10)
+        self.strip.setMinimumHeight(54)
+        self.strip.setStyleSheet(f"background: {theme.CORAL}; border-top-left-radius: 12px;"
+                                 "border-bottom-left-radius: 12px;")
+        lay.addWidget(self.strip)
+        self.label = QLabel(label)
+        self.label.setStyleSheet(f"font-weight: 600; color: {theme.NAVY}; font-size: 10pt;")
+        lay.addWidget(self.label)
+        lay.addStretch()
+        col = QVBoxLayout()
+        col.setSpacing(0)
+        self.value = QLabel("-")
+        self.value.setStyleSheet(f"font-weight: 700; color: {theme.NAVY}; font-size: 12pt;")
+        self.value.setAlignment(Qt.AlignRight)
+        self.sub = QLabel("")
+        self.sub.setObjectName("muted")
+        self.sub.setAlignment(Qt.AlignRight)
+        col.addWidget(self.value)
+        col.addWidget(self.sub)
+        lay.addLayout(col)
+
+    def set(self, value: str, sub: str, color: str):
+        self.value.setText(value)
+        self.value.setStyleSheet(f"font-weight: 700; color: {color}; font-size: 12pt;")
+        self.sub.setText(sub)
+        self.strip.setStyleSheet(f"background: {color}; border-top-left-radius: 12px;"
+                                 "border-bottom-left-radius: 12px;")
+
+
+# ------------------------------------------------------------------- grafik
+def _style_axes(ax):
+    for s in ("top", "right", "left"):
+        ax.spines[s].set_visible(False)
+    ax.spines["bottom"].set_color(theme.BORDER)
+    ax.tick_params(colors=theme.MUTED, labelsize=8, length=0)
+    ax.grid(axis="y", color="#EDEFF5", lw=1)
+    ax.set_axisbelow(True)
+
+
+class _Canvas(QWidget):
+    def __init__(self, parent=None, toolbar: bool = False, figsize=(6, 3.2)):
+        super().__init__(parent)
+        self.fig = Figure(figsize=figsize, dpi=100, facecolor="white")
         self.canvas = FigureCanvasQTAgg(self.fig)
+        self.canvas.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         if toolbar:
-            lay.addWidget(NavigationToolbar2QT(self.canvas, self))
+            tb = NavigationToolbar2QT(self.canvas, self)
+            tb.setStyleSheet("QToolBar { background: white; border: none; }")
+            lay.addWidget(tb)
         lay.addWidget(self.canvas)
 
-    def plot(self, points: list[CurvePoint], title: str = "Kurva S — Rencana vs Aktual") -> None:
+
+class CurveCanvas(_Canvas):
+    """Grafik Kurva S (matplotlib) dengan toolbar zoom/pan."""
+
+    def __init__(self, parent=None, toolbar: bool = True):
+        super().__init__(parent, toolbar, (8, 4))
+
+    def plot(self, points: list[CurvePoint], title: str | None = None) -> None:
         self.fig.clear()
         ax = self.fig.add_subplot(111)
+        _style_axes(ax)
         if not points:
-            ax.text(0.5, 0.5, "Belum ada data", ha="center", va="center", transform=ax.transAxes)
+            ax.text(0.5, 0.5, "Belum ada data", ha="center", va="center", transform=ax.transAxes,
+                    color=theme.MUTED)
             self.canvas.draw_idle()
             return
         x = list(range(len(points)))
@@ -69,38 +220,94 @@ class CurveCanvas(QWidget):
         def series(attr):
             return [getattr(p, attr) if getattr(p, attr) is not None else float("nan") for p in points]
 
-        plan = series("plan_cum")
-        act = series("actual_cum")
-        fc = series("forecast_cum")
-        monthly_plan = [p.plan if p.plan is not None else 0 for p in points]
-        monthly_act = [p.actual if p.actual is not None else 0 for p in points]
-        ax.bar([i - 0.18 for i in x], monthly_plan, width=0.34, color=theme.PLANNED, alpha=0.25,
-               label="Rencana bulanan")
-        ax.bar([i + 0.18 for i in x], monthly_act, width=0.34, color=theme.ACTUAL, alpha=0.25,
-               label="Aktual bulanan")
-        ax.plot(x, plan, color=theme.PLANNED, lw=2, marker="o", ms=4, label="Rencana kumulatif")
-        ax.plot(x, act, color=theme.ACTUAL, lw=2.6, marker="s", ms=5, label="Aktual kumulatif")
-        if any(v == v for v in fc):  # ada nilai non-NaN
-            ax.plot(x, fc, color=theme.FORECAST, lw=2, ls="--", marker="^", ms=5, label="Proyeksi kumulatif")
+        plan, act, fc = series("plan_cum"), series("actual_cum"), series("forecast_cum")
+        ax.bar([i - 0.17 for i in x], [p.plan or 0 for p in points], width=0.32, color=theme.SALMON, alpha=0.45,
+               label="Rencana bulanan", zorder=2)
+        ax.bar([i + 0.17 for i in x], [p.actual or 0 for p in points], width=0.32, color=theme.NAVY, alpha=0.85,
+               label="Aktual bulanan", zorder=2)
+        ax.plot(x, plan, color=theme.SALMON, lw=2.4, marker="o", ms=5, mfc="white", mew=2,
+                label="Rencana kumulatif", zorder=3)
+        ax.plot(x, act, color=theme.NAVY, lw=3, marker="o", ms=6, mfc="white", mew=2.2,
+                label="Aktual kumulatif", zorder=4)
+        if any(v == v for v in fc):
+            ax.plot(x, fc, color=theme.CORAL, lw=2.4, ls=(0, (4, 3)), marker="o", ms=5, mfc="white", mew=2,
+                    label="Proyeksi kumulatif", zorder=4)
         for i, p in enumerate(points):
-            if p.actual_cum is not None:
-                ax.annotate(f"{p.actual_cum * 100:.2f}%", (i, p.actual_cum), textcoords="offset points",
-                            xytext=(0, 8), ha="center", fontsize=8, color=theme.ACTUAL)
-            elif p.forecast_cum is not None and p.forecast_cum == p.forecast_cum:
-                ax.annotate(f"{p.forecast_cum * 100:.2f}%", (i, p.forecast_cum), textcoords="offset points",
-                            xytext=(0, 8), ha="center", fontsize=8, color=theme.FORECAST)
+            v, col = (p.actual_cum, theme.NAVY) if p.actual_cum is not None else (p.forecast_cum, theme.CORAL)
+            if v is not None and v == v:
+                ax.annotate(f"{v * 100:.2f}%", (i, v), textcoords="offset points", xytext=(0, 10), ha="center",
+                            fontsize=8, color=col, fontweight="semibold")
         ax.set_xticks(x)
-        ax.set_xticklabels(labels, rotation=45 if len(points) > 9 else 0, fontsize=8,
-                           ha="right" if len(points) > 9 else "center")
-        ax.set_ylim(0, 1.05)
+        many = len(points) > 9
+        ax.set_xticklabels(labels, rotation=40 if many else 0, ha="right" if many else "center")
+        ax.set_ylim(0, 1.08)
         ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v * 100:.0f}%"))
-        ax.grid(axis="y", color="#E6E6E6")
-        for s in ("top", "right"):
-            ax.spines[s].set_visible(False)
-        ax.set_title(title, fontsize=11, color=theme.PRIMARY, loc="left")
-        ax.legend(loc="upper left", fontsize=8, frameon=False, ncol=2)
+        if title:
+            ax.set_title(title, fontsize=10.5, color=theme.NAVY, loc="left", fontweight="semibold", pad=12)
+        ax.legend(loc="upper left", fontsize=7.5, frameon=False, ncol=3, labelcolor=theme.TEXT,
+                  handlelength=1.6, columnspacing=1.2)
         self.fig.tight_layout()
         self.canvas.draw_idle()
+
+
+class BarCanvas(_Canvas):
+    """Grafik batang per kelompok pekerjaan (gaya 'Batch Performance')."""
+
+    def plot(self, labels: list[str], series: list[tuple[str, list[float], str]]) -> None:
+        self.fig.clear()
+        ax = self.fig.add_subplot(111)
+        _style_axes(ax)
+        n = len(series)
+        w = 0.72 / max(n, 1)
+        x = list(range(len(labels)))
+        for k, (name, vals, color) in enumerate(series):
+            xs = [i - 0.36 + w * (k + 0.5) for i in x]
+            ax.bar(xs, vals, width=w * 0.86, color=color, label=name, zorder=2)
+        ax.set_xticks(x)
+        ax.set_xticklabels(labels)
+        ax.set_ylim(0, 1.0)
+        ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v * 100:.0f}%"))
+        ax.legend(loc="upper right", fontsize=7.5, frameon=False, labelcolor=theme.TEXT)
+        self.fig.tight_layout()
+        self.canvas.draw_idle()
+
+
+class DonutCanvas(_Canvas):
+    """Diagram donat (gaya 'Revenue Generated')."""
+
+    def plot(self, values: list[float], colors: list[str], center: str, center_sub: str = "") -> None:
+        self.fig.clear()
+        ax = self.fig.add_subplot(111)
+        ax.set_aspect("equal")
+        vals = [max(v, 0) for v in values]
+        if sum(vals) <= 0:
+            vals, colors = [1], [theme.BORDER]
+        ax.pie(vals, colors=colors, startangle=90, counterclock=False,
+               wedgeprops={"width": 0.32, "edgecolor": "white", "linewidth": 3})
+        ax.text(0, 0.08, center, ha="center", va="center", fontsize=15, fontweight="bold", color=theme.NAVY)
+        if center_sub:
+            ax.text(0, -0.2, center_sub, ha="center", va="center", fontsize=7.5, color=theme.MUTED)
+        self.fig.subplots_adjust(0.02, 0.02, 0.98, 0.98)
+        self.canvas.draw_idle()
+
+
+def legend_row(color: str, label: str, value: str, sub: str = "") -> QWidget:
+    w = QWidget()
+    lay = QHBoxLayout(w)
+    lay.setContentsMargins(0, 2, 0, 2)
+    lay.setSpacing(10)
+    sw = QLabel()
+    sw.setFixedSize(14, 14)
+    sw.setStyleSheet(f"background: {color}; border-radius: 4px;")
+    lay.addWidget(sw, 0, Qt.AlignTop)
+    col = QVBoxLayout()
+    col.setSpacing(0)
+    t = QLabel(f"<span style='font-weight:600;color:{theme.NAVY}'>{label}</span>")
+    col.addWidget(t)
+    st = QLabel(f"<b style='color:{theme.TEXT}'>{value}</b> <span style='color:{theme.MUTED}'>{sub}</span>")
+    col.addWidget(st)
+    lay.addLayout(col, 1)
+    return w
 
 
 def info(parent, title: str, text: str) -> None:

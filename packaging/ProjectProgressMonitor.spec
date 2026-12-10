@@ -7,8 +7,8 @@ root = Path(SPECPATH).parent
 a = Analysis(
     [str(root / "run_app.py")],
     pathex=[str(root / "src")],
-    datas=[],
-    hiddenimports=["matplotlib.backends.backend_qtagg", "openpyxl.cell._writer"],
+    datas=[(str(root / "src/progress_monitor/ui/fonts"), "progress_monitor/ui/fonts")],
+    hiddenimports=["matplotlib.backends.backend_qtagg", "openpyxl.cell._writer", "PySide6.QtSvg"],
     excludes=["tkinter", "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.Qt3DCore",
               "PySide6.QtQuick", "PySide6.QtQml", "PySide6.QtMultimedia", "IPython", "pytest"],
     noarchive=False,
