@@ -1,0 +1,26 @@
+[project]
+name = "progress-monitor"
+version = "0.1.0"
+description = "Project Progress Monitor - monitoring progres proyek konstruksi (desktop, offline)"
+requires-python = ">=3.11"
+dependencies = [
+    "PySide6>=6.6",
+    "pandas>=2.0",
+    "openpyxl>=3.1",
+    "XlsxWriter>=3.1",
+    "matplotlib>=3.8",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
